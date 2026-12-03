@@ -1,0 +1,38 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Only people listed in the "admins" collection can see or manage bookings.
+    function isAdmin() {
+      return request.auth != null &&
+             exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function text(v, max) { return v is string && v.size() <= max; }
+
+    match /bookings/{id} {
+      // Website visitors may only create a well-formed booking.
+      allow create: if request.resource.data.keys().hasOnly(['source','name','org','phone','email','type','date','size','msg','status','createdAt'])
+                    && request.resource.data.keys().hasAll(['source','name','org','phone','email','type','date','size','msg','status','createdAt'])
+                    && text(request.resource.data.name, 80) && request.resource.data.name.size() > 0
+                    && text(request.resource.data.org, 120)
+                    && text(request.resource.data.phone, 20) && request.resource.data.phone.size() > 0
+                    && text(request.resource.data.email, 120)
+                    && text(request.resource.data.type, 80)
+                    && text(request.resource.data.date, 10)
+                    && text(request.resource.data.size, 8)
+                    && text(request.resource.data.msg, 1000)
+                    && request.resource.data.source in ['Booking','Enquiry']
+                    && request.resource.data.status == 'New'
+                    && request.resource.data.createdAt == request.time;
+      allow read, delete: if isAdmin();
+      allow update: if isAdmin()
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status']);
+    }
+
+    match /admins/{uid} {
+      allow get: if request.auth != null && request.auth.uid == uid;
+      allow write: if false;   // add admins from the Firebase Console only
+    }
+  }
+}

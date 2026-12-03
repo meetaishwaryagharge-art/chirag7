@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Battle Fit Admin Login</title>
+<link rel="stylesheet" href="../assets/css/admin.css">
+</head>
+<body>
+<div class="login">
+  <h2>Battle Fit Admin</h2>
+  <form id="loginForm">
+    <input type="email" id="email" placeholder="Email" autocomplete="username" required>
+    <input type="password" id="password" placeholder="Password" autocomplete="current-password" required>
+    <button class="primary" type="submit">Login</button>
+  </form>
+  <p><a href="#" id="reset">Forgot password?</a></p>
+  <p class="msg" id="msg" role="alert"></p>
+</div>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, signInWithEmailAndPassword, sendPasswordResetEmail, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { firebaseConfig } from "../assets/js/firebase-config.js";
+
+const auth = getAuth(initializeApp(firebaseConfig));
+const $ = id => document.getElementById(id);
+
+onAuthStateChanged(auth, user => { if (user) location.replace("dashboard.html"); });
+
+$("loginForm").addEventListener("submit", async e => {
+  e.preventDefault();
+  $("msg").textContent = "";
+  try { await signInWithEmailAndPassword(auth, $("email").value.trim(), $("password").value); }
+  catch { $("msg").textContent = "Login failed. Check your email and password."; }
+});
+
+$("reset").addEventListener("click", async e => {
+  e.preventDefault();
+  const email = $("email").value.trim();
+  if (!email) { $("msg").textContent = "Enter your email first."; return; }
+  try {
+    await sendPasswordResetEmail(auth, email);
+    $("msg").textContent = "If that account exists, a reset link has been sent.";
+  } catch { $("msg").textContent = "Could not send the reset link."; }
+});
+</script>
+</body>
+</html>

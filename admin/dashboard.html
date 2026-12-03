@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<title>Battle Fit Enquiries</title>
+<link rel="stylesheet" href="../assets/css/admin.css">
+</head>
+<body>
+<header><h1>Battle Fit Bookings &amp; Enquiries</h1><button id="logout">Logout</button></header>
+<main>
+  <p class="msg" id="msg" role="alert"></p>
+  <div class="stats">
+    <div class="stat">Total<b id="sTotal">0</b></div>
+    <div class="stat">New<b id="sNew">0</b></div>
+    <div class="stat">Contacted<b id="sContacted">0</b></div>
+    <div class="stat">Confirmed<b id="sConfirmed">0</b></div>
+  </div>
+  <div class="tools">
+    <input id="search" type="search" placeholder="Search name, organisation, phone, email or workshop">
+    <select id="source" aria-label="Form type"><option value="">All forms</option><option>Booking</option><option>Enquiry</option></select>
+    <select id="filter" aria-label="Status filter"><option value="">All statuses</option><option>New</option><option>Contacted</option><option>Confirmed</option><option>Closed</option></select>
+    <button id="export" class="primary">Export CSV</button>
+  </div>
+  <div class="scroll"><table>
+    <thead><tr><th>Received</th><th>Form</th><th>Name / Organisation</th><th>Contact</th><th>Workshop</th><th>Preferred date</th><th>Participants</th><th>Message</th><th>Status</th><th></th></tr></thead>
+    <tbody id="rows"><tr><td colspan="10">Loading...</td></tr></tbody>
+  </table></div>
+</main>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-app.js";
+import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
+import { getFirestore, collection, query, orderBy, onSnapshot, doc, updateDoc, deleteDoc } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore.js";
+import { firebaseConfig } from "../assets/js/firebase-config.js";
+
+const app = initializeApp(firebaseConfig);
+const auth = getAuth(app), db = getFirestore(app);
+const $ = id => document.getElementById(id);
+const STATUSES = ["New", "Contacted", "Confirmed", "Closed"];
+let all = [], stop = null;
+
+onAuthStateChanged(auth, user => {
+  if (stop) { stop(); stop = null; }
+  if (!user) { location.replace("login.html"); return; }
+  stop = onSnapshot(query(collection(db, "bookings"), orderBy("createdAt", "desc")),
+    snap => { all = snap.docs.map(d => ({ id: d.id, ...d.data() })); render(); },
+    err => {
+      console.error(err);
+      $("rows").replaceChildren();
+      $("msg").textContent = err.code === "permission-denied"
+        ? "This account is not an admin. Add its UID to the admins collection."
+        : "Could not load bookings.";
+    });
+});
+
+$("logout").onclick = () => signOut(auth);
+$("search").oninput = render;
+$("filter").onchange = render;
+$("source").onchange = render;
+
+const when = b => b.createdAt?.toDate ? b.createdAt.toDate().toLocaleString("en-IN") : "";
+
+function visible() {
+  const q = $("search").value.trim().toLowerCase(), s = $("filter").value, f = $("source").value;
+  return all.filter(b => (!s || b.status === s) && (!f || b.source === f) &&
+    [b.name, b.org, b.phone, b.email, b.type].join(" ").toLowerCase().includes(q));
+}
+
+// textContent only: visitor input is never treated as HTML
+function cell(tr, ...children) {
+  const td = tr.insertCell();
+  td.append(...children);
+  return td;
+}
+function link(href, label) {
+  const a = document.createElement("a");
+  a.href = href; a.textContent = label; a.style.display = "block";
+  return a;
+}
+
+function render() {
+  $("sTotal").textContent = all.length;
+  ["New", "Contacted", "Confirmed"].forEach(s => $("s" + s).textContent = all.filter(b => b.status === s).length);
+  const list = visible(), body = $("rows");
+  body.replaceChildren();
+  if (!list.length) { const td = body.insertRow().insertCell(); td.colSpan = 10; td.textContent = "No bookings or enquiries found."; return; }
+  list.forEach(b => {
+    const tr = body.insertRow();
+    cell(tr, when(b));
+    cell(tr, b.source || "");
+    cell(tr, b.name || "", document.createElement("br"), b.org || "");
+    cell(tr, link("tel:" + b.phone, b.phone || ""), link("mailto:" + encodeURIComponent(b.email || "").replace("%40", "@"), b.email || ""));
+    cell(tr, b.type || "");
+    cell(tr, b.date || "");
+    cell(tr, b.size || "");
+    cell(tr, b.msg || "");
+    const sel = document.createElement("select");
+    sel.setAttribute("aria-label", "Status");
+    STATUSES.forEach(s => sel.add(new Option(s, s)));
+    sel.value = b.status;
+    sel.onchange = () => updateDoc(doc(db, "bookings", b.id), { status: sel.value })
+      .catch(() => $("msg").textContent = "Status was not saved.");
+    cell(tr, sel);
+    const del = document.createElement("button");
+    del.textContent = "Delete";
+    del.onclick = () => { if (confirm("Delete this booking permanently?")) deleteDoc(doc(db, "bookings", b.id))
+      .catch(() => $("msg").textContent = "Booking was not deleted."); };
+    cell(tr, del);
+  });
+}
+
+$("export").onclick = () => {
+  // leading = + - @ is prefixed so spreadsheets do not run it as a formula
+  const safe = v => { let s = String(v ?? ""); if (/^[=+\-@\t\r]/.test(s)) s = "'" + s; return '"' + s.replace(/"/g, '""') + '"'; };
+  const rows = [["Received", "Form", "Name", "Organisation", "Phone", "Email", "Workshop", "Preferred date", "Participants", "Message", "Status"],
+    ...visible().map(b => [when(b), b.source, b.name, b.org, b.phone, b.email, b.type, b.date, b.size, b.msg, b.status])];
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob(["﻿" + rows.map(r => r.map(safe).join(",")).join("\r\n")], { type: "text/csv" }));
+  a.download = "battlefit-bookings.csv";
+  a.click();
+  URL.revokeObjectURL(a.href);
+};
+</script>
+</body>
+</html>
